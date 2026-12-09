@@ -19,3 +19,5 @@ Implementation/LogicalUnits/*/Java/*.iml
 FabricHome
 LocalDeploy
 LocalDeployWeb
+.project
+.classpath

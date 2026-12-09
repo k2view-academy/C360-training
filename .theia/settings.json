@@ -6,6 +6,7 @@
 		"/opt/apps/fabric/workspace/fabric/lib/fabric/fabric-common*.jar",
 		"/opt/apps/fabric/workspace/fabric/lib/fabric/fabric-api*.jar",
 		"/opt/apps/fabric/workspace/fabric/lib/fabric/fabric-parser*.jar",
+		"/opt/apps/fabric/workspace/fabric/lib/fabric/fabric-task*.jar",
 		"/opt/apps/fabric/workspace/fabric/lib/fabric/fabricdb*.jar",
 		"/opt/apps/fabric/workspace/fabric/lib/fabric/broadway*.jar",
 		"/opt/apps/fabric/workspace/fabric/lib/fabric/graphit*.jar",

@@ -1,0 +1,150 @@
+tags: DebugPractice
+stages:
+  Get Subscriber:
+    remark: Read the subscriber so the report can show the VIP status
+    actors:
+      Subscriber:
+        parent: DbCommand
+        in:
+          interface:
+            const: BILLING_DB
+          sql:
+            const: SELECT SUBSCRIBER_ID, VIP_LEVEL FROM main.SUBSCRIBER WHERE SUBSCRIBER_ID = ?
+          params:
+            external: subscriberId
+        out:
+          result:
+            schema: '#ref'
+  Get Open Invoices:
+    remark: Read the open invoices of the subscriber
+    actors:
+      OpenInvoices:
+        parent: DbCommand
+        in:
+          interface:
+            const: BILLING_DB
+          sql:
+            const: SELECT INVOICE_ID, STATUS, CAST(BALANCE AS TEXT) AS BALANCE FROM main.INVOICE WHERE SUBSCRIBER_ID = ? AND STATUS = 'open'
+          params:
+            external: subscriberId
+        out:
+          result:
+            schema: '#ref'
+  Sum Balances:
+    remark: Add up the balance of every open invoice
+    actors:
+      SumBalances:
+        parent: JavaScript
+        in:
+          rows:
+            schema: any
+            link: OpenInvoices/result
+          script:
+            const: |-
+              var total = "";
+              for (var i = 0; i < rows.length; i++) {
+                  total = total + rows[i].BALANCE;
+              }
+              total;
+        out:
+          result:
+            schema: any
+  Pick Latest Invoice:
+    remark: Find the id of the first open invoice and count the open invoices
+    actors:
+      LatestInvoice:
+        parent: JavaScript
+        in:
+          rows:
+            schema: any
+            link: OpenInvoices/result
+          script:
+            const: |-
+              var latestId = rows[0].INVOICE_ID;
+              ({latestInvoiceId: latestId, count: rows.length});
+        out:
+          result:
+            schema: any
+  Report:
+    remark: Log the summary and return the results
+    actors:
+      ReportValues:
+        parent: JavaScript
+        in:
+          total:
+            schema: any
+            link: SumBalances/result
+          summary:
+            schema: any
+            link: LatestInvoice/result
+          vip:
+            schema: any
+            link: Subscriber/result
+          script:
+            const: |-
+              ({openBalance: total, openInvoiceCount: summary.count, latestInvoiceId: summary.latestInvoiceId});
+        out:
+          result:
+            schema: any
+      LogReport:
+        parent: Logger
+        in:
+          message:
+            const: 'OpenBalanceReport balance=${balance} invoices=${count}'
+          level:
+            const: info
+          balance:
+            schema: any
+            link: SumBalances/result
+          count:
+            schema: any
+            link: LatestInvoice/result/count
+      ReturnBalance:
+        parent: Const
+        in:
+          value:
+            schema: any
+            link: SumBalances/result
+        out:
+          value:
+            external: openBalance
+            schema: any
+      ReturnCount:
+        parent: Const
+        in:
+          value:
+            schema: any
+            link: LatestInvoice/result/count
+        out:
+          value:
+            external: openInvoiceCount
+            schema: any
+      ReturnInvoices:
+        parent: Const
+        in:
+          value:
+            schema: any
+            link: OpenInvoices/result
+        out:
+          value:
+            external: invoices
+            schema: any
+schemas:
+  Subscriber.out.result:
+    type: array
+    items:
+      type: object
+      properties:
+        SUBSCRIBER_ID:
+          type: integer
+  OpenInvoices.out.result:
+    type: array
+    items:
+      type: object
+      properties:
+        INVOICE_ID:
+          type: integer
+        STATUS:
+          type: string
+        BALANCE:
+          type: string

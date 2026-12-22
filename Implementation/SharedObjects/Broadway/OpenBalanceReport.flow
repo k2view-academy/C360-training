@@ -9,14 +9,15 @@ stages:
           interface:
             const: BILLING_DB
           sql:
-            const: SELECT SUBSCRIBER_ID, VIP_STATUS FROM main.SUBSCRIBER WHERE SUBSCRIBER_ID = ?
+            const: SELECT SUBSCRIBER_ID AS "SUBSCRIBER_ID", VIP_STATUS AS "VIP_STATUS" FROM public.subscriber WHERE SUBSCRIBER_ID
+              = ?
           params:
             external: subscriberId
         out:
           result:
             schema: '#ref'
   Get Open Invoices:
-    remark: Read the open invoices of the subscriber
+    remark: Read the open invoices of the subscriber, newest first
     actors:
       OpenInvoices:
         parent: DbCommand
@@ -24,21 +25,38 @@ stages:
           interface:
             const: BILLING_DB
           sql:
-            const: SELECT INVOICE_ID, STATUS, BALANCE FROM main.INVOICE WHERE SUBSCRIBER_ID = ? AND STATUS = 'Open'
+            const: SELECT INVOICE_ID AS "INVOICE_ID", STATUS AS "STATUS", BALANCE
+              AS "BALANCE", ISSUED_DATE AS "ISSUED_DATE" FROM public.invoice WHERE
+              SUBSCRIBER_ID = ? AND STATUS = 'Open' ORDER BY ISSUED_DATE DESC, INVOICE_ID
+              DESC
           params:
             external: subscriberId
         out:
           result:
             schema: '#ref'
+  Materialize Invoices:
+    remark: The DbCommand result is a one-time readable result set, so copy it once
+      into a plain array that later stages can read repeatedly
+    actors:
+      InvoiceList:
+        parent: JavaScript
+        in:
+          script:
+            const: |-
+              var list = [];
+              for (var row of rows) {
+                  list.push({INVOICE_ID: row.INVOICE_ID, STATUS: row.STATUS, BALANCE: row.BALANCE, ISSUED_DATE: row.ISSUED_DATE});
+              }
+              list;
+          rows:
+            link: OpenInvoices/result
+            schema: any
   Sum Balances:
     remark: Add up the balance of every open invoice
     actors:
       SumBalances:
         parent: JavaScript
         in:
-          rows:
-            schema: any
-            link: OpenInvoices/result
           script:
             const: |-
               var total = 0;
@@ -46,18 +64,16 @@ stages:
                   total = total + Number(rows[i].BALANCE);
               }
               total;
-        out:
-          result:
+          rows:
+            link: InvoiceList/result
             schema: any
   Pick Latest Invoice:
-    remark: Find the id of the first open invoice and count the open invoices
+    remark: Find the id of the latest open invoice (rows are sorted newest first)
+      and count the open invoices
     actors:
       LatestInvoice:
         parent: JavaScript
         in:
-          rows:
-            schema: any
-            link: OpenInvoices/result
           script:
             const: |-
               var latestId = null;
@@ -65,73 +81,91 @@ stages:
                   latestId = rows[0].INVOICE_ID;
               }
               ({latestInvoiceId: latestId, count: rows.length});
-        out:
-          result:
+          rows:
+            link: InvoiceList/result
             schema: any
   Report:
     remark: Log the summary and return the results
     actors:
       ReportValues:
         parent: JavaScript
+        remark: Builds the summary of the report (balance, invoice count, latest invoice
+          id, VIP status)
         in:
-          total:
-            schema: any
-            link: SumBalances/result
-          summary:
-            schema: any
-            link: LatestInvoice/result
-          vip:
-            schema: any
-            link: Subscriber/result
           script:
             const: |-
-              ({openBalance: total, openInvoiceCount: summary.count, latestInvoiceId: summary.latestInvoiceId});
-        out:
-          result:
+              var vipStatus = null;
+              for (var v of vip) {
+                  if (vipStatus == null) {
+                      vipStatus = v.VIP_STATUS;
+                  }
+              }
+              ({openBalance: total, openInvoiceCount: summary.count, latestInvoiceId: summary.latestInvoiceId, vipStatus: vipStatus});
+          total:
+            link: SumBalances/result
+            schema: any
+          summary:
+            link: LatestInvoice/result
+            schema: any
+          vip:
+            link: Subscriber/result
             schema: any
       LogReport:
         parent: Logger
         in:
           message:
-            const: 'OpenBalanceReport balance=${balance} invoices=${count}'
+            const: OpenBalanceReport vip=${vip} balance=${balance} invoices=${count}
           level:
             const: info
+          vip:
+            link: ReportValues/result/vipStatus
+            schema: any
           balance:
-            schema: any
             link: SumBalances/result
-          count:
             schema: any
+          count:
             link: LatestInvoice/result/count
+            schema: any
       ReturnBalance:
         parent: Const
         in:
           value:
-            schema: any
             link: SumBalances/result
         out:
           value:
             external: openBalance
-            schema: any
       ReturnCount:
         parent: Const
         in:
           value:
-            schema: any
             link: LatestInvoice/result/count
         out:
           value:
             external: openInvoiceCount
-            schema: any
+      ReturnLatestInvoice:
+        parent: Const
+        in:
+          value:
+            link: ReportValues/result/latestInvoiceId
+        out:
+          value:
+            external: latestInvoiceId
+      ReturnVip:
+        parent: Const
+        in:
+          value:
+            link: ReportValues/result/vipStatus
+        out:
+          value:
+            external: vipStatus
       ReturnInvoices:
         parent: Const
         in:
           value:
-            schema: any
-            link: OpenInvoices/result
+            link: InvoiceList/result
         out:
           value:
             external: invoices
-            schema: any
 schemas:
   Subscriber.out.result:
     type: array
@@ -153,3 +187,5 @@ schemas:
           type: string
         BALANCE:
           type: number
+        ISSUED_DATE:
+          type: string
